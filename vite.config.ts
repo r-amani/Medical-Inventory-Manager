@@ -9,5 +9,12 @@ export default defineConfig({
   server: {
     port: 3000,
     open: false,
+    proxy: {
+      '/api/pharmeasy': {
+        target: 'https://pharmeasy.in',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/pharmeasy/, '/api/search/search'),
+      },
+    },
   },
 });

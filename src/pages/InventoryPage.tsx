@@ -47,6 +47,12 @@ export const InventoryPage: React.FC = () => {
     hsnCode: '3004',
   });
 
+  // Autocomplete states
+  const [suggestions, setSuggestions] = useState<{name: string, genericName: string, manufacturer: string}[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+  const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Form state for New Batch inside Batch Modal
   const [batchFormData, setBatchFormData] = useState({
     batchNumber: '',
@@ -179,6 +185,75 @@ export const InventoryPage: React.FC = () => {
       });
     }
     setIsAddMedModalOpen(true);
+    setSuggestions([]);
+    setShowSuggestions(false);
+  };
+
+  const handleMedicineNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setMedFormData({ ...medFormData, name: val });
+    
+    if (val.trim().length < 3) {
+      setSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+    
+    setIsSearching(true);
+    setShowSuggestions(true);
+    
+    searchTimeout.current = setTimeout(async () => {
+      try {
+        if (window.electronAPI?.searchMedicines) {
+          // Electron Environment
+          const results = await window.electronAPI.searchMedicines(val);
+          setSuggestions(results);
+        } else {
+          // Web Environment (via Vite Proxy)
+          const res = await fetch(`/api/pharmeasy/?p=1&q=${encodeURIComponent(val)}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.data?.products) {
+              const mapped = data.data.products.slice(0, 10).map((p: any) => ({
+                name: p.name || '',
+                manufacturer: p.manufacturer || '',
+                genericName: p.compositions?.length > 0 
+                  ? p.compositions.map((c: any) => c.name).join(' + ') 
+                  : (p.moleculeName || '')
+              }));
+              setSuggestions(mapped);
+            }
+          }
+        }
+      } catch (err) {
+        console.error('Search failed:', err);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 300);
+  };
+
+  const handleSelectSuggestion = (s: {name: string, genericName: string, manufacturer: string}) => {
+    let guessedCategory = 'Tablet';
+    const lowerName = s.name.toLowerCase();
+    if (lowerName.includes('syrup')) guessedCategory = 'Syrup';
+    else if (lowerName.includes('capsule')) guessedCategory = 'Capsule';
+    else if (lowerName.includes('injection')) guessedCategory = 'Injection';
+    else if (lowerName.includes('ointment') || lowerName.includes('cream')) guessedCategory = 'Ointment';
+    else if (lowerName.includes('drops')) guessedCategory = 'Drops';
+    else if (lowerName.includes('inhaler')) guessedCategory = 'Inhaler';
+    else if (lowerName.includes('powder')) guessedCategory = 'Powder';
+
+    setMedFormData({
+      ...medFormData,
+      name: s.name,
+      genericName: s.genericName,
+      manufacturer: s.manufacturer,
+      category: guessedCategory
+    });
+    setShowSuggestions(false);
   };
 
   const handleSaveMedicine = (e: React.FormEvent) => {
@@ -677,7 +752,7 @@ export const InventoryPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveMedicine} className="p-6 space-y-4 text-sm">
-              <div>
+              <div className="relative">
                 <label className="block text-xs font-semibold text-slate-300 uppercase mb-1">
                   Medicine / Brand Name <span className="text-rose-400">*</span>
                 </label>
@@ -685,10 +760,47 @@ export const InventoryPage: React.FC = () => {
                   type="text"
                   required
                   value={medFormData.name}
-                  onChange={(e) => setMedFormData({ ...medFormData, name: e.target.value })}
+                  onChange={handleMedicineNameChange}
+                  onFocus={() => { if (suggestions.length > 0) setShowSuggestions(true); }}
+                  onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                   placeholder="e.g. Dolo 650 Tablet, Augmentin 625 Duo"
                   className="w-full px-3.5 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 />
+                
+                {/* Autocomplete Dropdown */}
+                {showSuggestions && (medFormData.name.length >= 3) && (
+                  <div className="absolute z-10 w-full mt-1 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl max-h-60 overflow-y-auto">
+                    {isSearching ? (
+                      <div className="p-3 text-center text-slate-400 text-xs flex items-center justify-center space-x-2">
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Searching online database...</span>
+                      </div>
+                    ) : suggestions.length > 0 ? (
+                      <ul className="py-1">
+                        {suggestions.map((s, idx) => (
+                          <li 
+                            key={idx}
+                            onMouseDown={(e) => {
+                              e.preventDefault(); // Prevent input from losing focus
+                              handleSelectSuggestion(s);
+                            }}
+                            className="px-3 py-2 hover:bg-slate-700 cursor-pointer border-b border-slate-700/50 last:border-0"
+                          >
+                            <div className="font-medium text-white">{s.name}</div>
+                            <div className="text-xs text-slate-400 mt-0.5 line-clamp-1">{s.genericName}</div>
+                            {s.manufacturer && (
+                              <div className="text-[10px] text-emerald-400 mt-0.5 font-medium uppercase tracking-wider">{s.manufacturer}</div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="p-3 text-center text-slate-500 text-xs">
+                        No matches found.
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
